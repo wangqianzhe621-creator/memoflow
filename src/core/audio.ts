@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+import { TextToSpeech } from '@capacitor-community/text-to-speech';
 import type { AccentType, AudioMode } from '../types';
 
 let currentAudio: HTMLAudioElement | null = null;
@@ -10,6 +12,9 @@ export function stopAudio(): void {
   }
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel();
+  }
+  if (Capacitor.isNativePlatform()) {
+    void TextToSpeech.stop().catch(() => {});
   }
 }
 
@@ -27,7 +32,7 @@ function pickVoiceForAccent(accent: AccentType): SpeechSynthesisVoice | null {
   return voices.find((v) => v.lang.toLowerCase().startsWith('en')) ?? null;
 }
 
-export function speakViaTTS(text: string, accent: AccentType): void {
+export function speakViaWebSpeech(text: string, accent: AccentType): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     return;
   }
@@ -42,23 +47,29 @@ export function speakViaTTS(text: string, accent: AccentType): void {
   window.speechSynthesis.speak(utter);
 }
 
-export function speakWord(
-  word: string,
-  accent: AccentType,
-  mode: AudioMode
-): void {
-  const clean = word.trim();
-  if (!clean) return;
-  stopAudio();
-
-  if (mode === 'tts' || typeof navigator !== 'undefined' && !navigator.onLine) {
-    speakViaTTS(clean, accent);
+export function speakOfflineTTS(text: string, accent: AccentType): void {
+  const lang = accent === 'uk' ? 'en-GB' : 'en-US';
+  if (Capacitor.isNativePlatform()) {
+    void TextToSpeech.speak({
+      text,
+      lang,
+      rate: 0.95,
+      pitch: 1.0,
+      volume: 1.0,
+    }).catch(() => {
+      speakViaWebSpeech(text, accent);
+    });
     return;
   }
+  speakViaWebSpeech(text, accent);
+}
 
-  const type = accent === 'uk' ? 1 : 2;
-  const url = `https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(clean)}&type=${type}`;
-
+function playOnlineAudioWithFallback(
+  url: string,
+  fallbackText: string,
+  accent: AccentType,
+  timeoutMs = 2400
+): void {
   try {
     const audio = new Audio(url);
     currentAudio = audio;
@@ -70,7 +81,7 @@ export function speakWord(
       if (currentAudio === audio) {
         currentAudio = null;
       }
-      speakViaTTS(clean, accent);
+      speakOfflineTTS(fallbackText, accent);
     };
 
     const timer = window.setTimeout(() => {
@@ -78,7 +89,7 @@ export function speakWord(
         audio.pause();
         fallback();
       }
-    }, 2200);
+    }, timeoutMs);
 
     audio.onended = () => {
       settled = true;
@@ -101,13 +112,44 @@ export function speakWord(
       });
     }
   } catch {
-    speakViaTTS(clean, accent);
+    speakOfflineTTS(fallbackText, accent);
   }
 }
 
-export function speakSentence(sentence: string, accent: AccentType): void {
+export function speakWord(
+  word: string,
+  accent: AccentType,
+  mode: AudioMode
+): void {
+  const clean = word.trim();
+  if (!clean) return;
+  stopAudio();
+
+  if (mode === 'tts' || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    speakOfflineTTS(clean, accent);
+    return;
+  }
+
+  const type = accent === 'uk' ? 1 : 2;
+  const url = `https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(clean)}&type=${type}`;
+  playOnlineAudioWithFallback(url, clean, accent, 2200);
+}
+
+export function speakSentence(
+  sentence: string,
+  accent: AccentType,
+  mode: AudioMode = 'hybrid'
+): void {
   const clean = sentence.trim();
   if (!clean) return;
   stopAudio();
-  speakViaTTS(clean, accent);
+
+  if (mode === 'tts' || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    speakOfflineTTS(clean, accent);
+    return;
+  }
+
+  const lan = accent === 'uk' ? 'uk' : 'en';
+  const url = `https://fanyi.baidu.com/gettts?lan=${lan}&text=${encodeURIComponent(clean)}&spd=3&source=web`;
+  playOnlineAudioWithFallback(url, clean, accent, 3200);
 }

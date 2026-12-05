@@ -236,40 +236,68 @@ def download_and_parse_urls(urls: list[str]) -> list[dict[str, Any]]:
     return [entries_by_key[k] for k in ordered_keys]
 
 
+def enrich_from_lookup(
+    entry: dict[str, Any], lookup: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    rich = lookup.get(entry["w"].lower())
+    if not rich:
+        return entry
+
+    merged = dict(entry)
+    for field in ("us", "uk", "s", "ph", "r", "rel"):
+        if not merged.get(field) and rich.get(field):
+            merged[field] = rich[field]
+
+    # Backfill POS tags (e.g. primary school book lacks pos) if lookup has them
+    if all(not t.get("p") for t in merged.get("t", [])) and any(
+        t.get("p") for t in rich.get("t", [])
+    ):
+        merged["t"] = rich["t"]
+
+    return merged
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     catalog: list[dict[str, Any]] = []
     lookup: dict[str, dict[str, Any]] = {}
+    book_entries: dict[str, list[dict[str, Any]]] = {}
 
     for book in BOOKS:
         urls = book.get("urls") or [book["url"]]
         print(f"Downloading {book['id']} ({len(urls)} archive(s)) ...")
         entries = download_and_parse_urls(urls)
-        file_name = f"{book['id']}.json"
-        out_path = OUT_DIR / file_name
-        out_path.write_text(
-            json.dumps(entries, ensure_ascii=False, separators=(",", ":")),
-            encoding="utf-8",
-        )
-        size_kb = out_path.stat().st_size / 1024
-        print(f"  -> {file_name}: {len(entries)} words ({size_kb:.1f} KB)")
-
-        catalog.append(
-            {
-                "id": book["id"],
-                "category": book["category"],
-                "title": book["title"],
-                "subtitle": book["subtitle"],
-                "count": len(entries),
-                "file": file_name,
-            }
-        )
+        book_entries[book["id"]] = entries
 
         for entry in entries:
             key = entry["w"].lower()
             existing = lookup.get(key)
             if existing is None or entry_richness(entry) > entry_richness(existing):
                 lookup[key] = entry
+
+    # Second pass: cross-book enrichment using richest entries across all books
+    for book in BOOKS:
+        bid = book["id"]
+        enriched = [enrich_from_lookup(e, lookup) for e in book_entries[bid]]
+        file_name = f"{bid}.json"
+        out_path = OUT_DIR / file_name
+        out_path.write_text(
+            json.dumps(enriched, ensure_ascii=False, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        size_kb = out_path.stat().st_size / 1024
+        print(f"  -> {file_name}: {len(enriched)} words ({size_kb:.1f} KB)")
+
+        catalog.append(
+            {
+                "id": bid,
+                "category": book["category"],
+                "title": book["title"],
+                "subtitle": book["subtitle"],
+                "count": len(enriched),
+                "file": file_name,
+            }
+        )
 
     catalog_path = OUT_DIR / "catalog.json"
     catalog_path.write_text(

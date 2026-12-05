@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  ArrowRight,
   CheckCircle2,
   Edit3,
   Eye,
@@ -18,6 +17,13 @@ import {
   countClearedUniqueWords,
   type QueueItem,
 } from '../core/sessionQueue';
+import {
+  loadPendingRedrills,
+  removePendingRedrill,
+  savePendingRedrills,
+  upsertPendingRedrill,
+  type PendingRedrill,
+} from '../core/pendingSession';
 import { speakSentence, speakWord, stopAudio } from '../core/audio';
 import { getLocalDayKey } from '../core/stats';
 import type {
@@ -40,6 +46,9 @@ interface UndoSnapshot {
   word: string;
   prevCard: CardRecord | undefined;
   createdLogId?: number;
+  prevPending: PendingRedrill[];
+  wasNewCommit: boolean;
+  wasReviewCommit: boolean;
 }
 
 function maskWordInSentence(sentence: string, word: string): string {
@@ -53,7 +62,7 @@ function highlightSentence(sentence: string, word: string): React.ReactNode {
   const regex = new RegExp(`(\\b${escaped}[a-z]*\\b)`, 'gi');
   const parts = sentence.split(regex);
   return parts.map((part, i) =>
-    regex.test(part) ? (
+    i % 2 === 1 ? (
       <span
         key={i}
         className="font-semibold text-emerald-600 underline decoration-emerald-400/50 underline-offset-4 dark:text-emerald-400"
@@ -75,14 +84,11 @@ export function StudySession({
   const [queue, setQueue] = useState<QueueItem[]>(initialQueue);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [phase, setPhase] = useState<'recall' | 'reveal'>('recall');
-  const [lastRated, setLastRated] = useState<RatingChoice | null>(null);
   const [showHint, setShowHint] = useState(false);
 
   const [vocabMap, setVocabMap] = useState<Map<string, VocabEntry>>(new Map());
   const [cardsMap, setCardsMap] = useState<Map<string, CardRecord>>(new Map());
   const [undoStack, setUndoStack] = useState<UndoSnapshot[]>([]);
-  const [lastCommittedLogId, setLastCommittedLogId] = useState<number | undefined>();
-  const [lastPrevCardSnapshot, setLastPrevCardSnapshot] = useState<CardRecord | undefined>();
   const [sessionStats, setSessionStats] = useState({ reviewed: 0, newLearned: 0 });
 
   // Custom definition editing
@@ -110,7 +116,7 @@ export function StudySession({
       setVocabMap(vMap);
       setCardsMap(cMap);
     }
-    loadData();
+    void loadData();
     return () => {
       cancelled = true;
       stopAudio();
@@ -122,7 +128,6 @@ export function StudySession({
     setQueue(initialQueue);
     setCurrentIndex(0);
     setPhase('recall');
-    setLastRated(null);
     setShowHint(false);
     setUndoStack([]);
   }, [initialQueue]);
@@ -140,7 +145,15 @@ export function StudySession({
   useEffect(() => {
     if (!currentItem || phase !== 'recall' || !settings.autoPlayAudio) return;
     speakWord(displayWord, settings.accent, settings.audioMode);
-  }, [currentIndex, currentItem?.word, phase, displayWord, settings.accent, settings.autoPlayAudio, settings.audioMode]);
+  }, [
+    currentIndex,
+    currentItem?.word,
+    phase,
+    displayWord,
+    settings.accent,
+    settings.autoPlayAudio,
+    settings.audioMode,
+  ]);
 
   const intervals = useMemo(() => {
     if (!currentItem) return null;
@@ -152,24 +165,38 @@ export function StudySession({
     [queue, currentIndex]
   );
 
-  const handleRate = useCallback(
-    async (rating: RatingChoice) => {
-      if (!currentItem || phase !== 'recall') return;
+  const handleReveal = useCallback(() => {
+    if (!currentItem || phase !== 'recall') return;
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setPhase('reveal');
+  }, [currentItem, phase]);
 
+  const handleRateAndAdvance = useCallback(
+    async (rating: RatingChoice) => {
+      if (!currentItem) return;
+      if (rating !== 'easy' && phase !== 'reveal') return;
+
+      const now = new Date();
+      const dayKey = getLocalDayKey(now);
       const prevCard = cardsMap.get(currentItem.word);
+      const prevPending = loadPendingRedrills(dayKey);
       const snapshotQueue = [...queue];
+
       let createdLogId: number | undefined;
+      let wasNewCommit = false;
+      let wasReviewCommit = false;
 
       // Anti-inflation: only commit FSRS scheduling on the first pass in this session
       if (!currentItem.fsrsCommittedToday) {
-        const now = new Date();
         const nextCard = scheduleRating(prevCard, currentItem.word, rating, now);
         await db.cards.put(nextCard);
         createdLogId = await db.reviewLogs.add({
           word: currentItem.word,
           rating,
           isNew: currentItem.isNew,
-          dayKey: getLocalDayKey(now),
+          dayKey,
           reviewedAt: now.getTime(),
         });
         setCardsMap((prev) => {
@@ -177,17 +204,33 @@ export function StudySession({
           next.set(currentItem.word, nextCard);
           return next;
         });
+        if (currentItem.isNew) {
+          wasNewCommit = true;
+        } else {
+          wasReviewCommit = true;
+        }
         setSessionStats((prev) => ({
-          reviewed: prev.reviewed + (currentItem.isNew ? 0 : 1),
-          newLearned: prev.newLearned + (currentItem.isNew ? 1 : 0),
+          reviewed: prev.reviewed + (wasReviewCommit ? 1 : 0),
+          newLearned: prev.newLearned + (wasNewCommit ? 1 : 0),
         }));
       }
 
-      const { nextQueue } = applySessionRating(queue, currentIndex, rating);
-      setQueue(nextQueue);
-      setLastRated(rating);
-      setLastCommittedLogId(createdLogId);
-      setLastPrevCardSnapshot(prevCard);
+      const { nextQueue, requeued } = applySessionRating(queue, currentIndex, rating);
+
+      if (requeued) {
+        upsertPendingRedrill(dayKey, {
+          word: currentItem.word,
+          isNew: currentItem.isNew,
+          requeueReason: rating === 'hard' ? 'hard' : 'again',
+        });
+      } else {
+        removePendingRedrill(dayKey, currentItem.word);
+      }
+
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+
       setUndoStack((prev) => [
         ...prev.slice(-19),
         {
@@ -196,68 +239,19 @@ export function StudySession({
           word: currentItem.word,
           prevCard,
           createdLogId,
+          prevPending,
+          wasNewCommit,
+          wasReviewCommit,
         },
       ]);
 
-      // If marked "斩" (easy), skip straight to next card for instant flow
-      if (rating === 'easy') {
-        setCurrentIndex((idx) => idx + 1);
-        setPhase('recall');
-        setLastRated(null);
-        setShowHint(false);
-      } else {
-        setPhase('reveal');
-      }
+      setQueue(nextQueue);
+      setCurrentIndex((idx) => idx + 1);
+      setPhase('recall');
+      setShowHint(false);
     },
     [cardsMap, currentIndex, currentItem, phase, queue]
   );
-
-  const handleNext = useCallback(() => {
-    if (phase !== 'reveal') return;
-    setCurrentIndex((idx) => idx + 1);
-    setPhase('recall');
-    setLastRated(null);
-    setShowHint(false);
-  }, [phase]);
-
-  // Override 'good' -> 'again' directly on Reveal screen ("记错了")
-  const handleOverrideToAgain = useCallback(async () => {
-    if (!currentItem || phase !== 'reveal' || lastRated !== 'good') return;
-
-    const baseCard = lastPrevCardSnapshot;
-    const now = new Date();
-    const againCard = scheduleRating(baseCard, currentItem.word, 'again', now);
-
-    await db.cards.put(againCard);
-    if (lastCommittedLogId !== undefined) {
-      await db.reviewLogs.update(lastCommittedLogId, {
-        rating: 'again',
-        reviewedAt: now.getTime(),
-      });
-    }
-
-    setCardsMap((prev) => {
-      const next = new Map(prev);
-      next.set(currentItem.word, againCard);
-      return next;
-    });
-
-    // Re-insert current word ~4 items ahead
-    setQueue((prev) => {
-      const next = [...prev];
-      const insertAt = Math.min(next.length, currentIndex + 4);
-      next.splice(insertAt, 0, {
-        word: currentItem.word,
-        isNew: currentItem.isNew,
-        pass: currentItem.pass + 1,
-        requeueReason: 'again',
-        fsrsCommittedToday: true,
-      });
-      return next;
-    });
-
-    setLastRated('again');
-  }, [currentIndex, currentItem, lastCommittedLogId, lastPrevCardSnapshot, phase, lastRated]);
 
   const handleUndo = useCallback(async () => {
     const last = undoStack[undoStack.length - 1];
@@ -272,6 +266,8 @@ export function StudySession({
       await db.cards.delete(last.word);
     }
 
+    savePendingRedrills(getLocalDayKey(), last.prevPending);
+
     setCardsMap((prev) => {
       const next = new Map(prev);
       if (last.prevCard) {
@@ -282,10 +278,20 @@ export function StudySession({
       return next;
     });
 
+    if (last.wasNewCommit || last.wasReviewCommit) {
+      setSessionStats((prev) => ({
+        reviewed: Math.max(0, prev.reviewed - (last.wasReviewCommit ? 1 : 0)),
+        newLearned: Math.max(0, prev.newLearned - (last.wasNewCommit ? 1 : 0)),
+      }));
+    }
+
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+
     setQueue(last.queue);
     setCurrentIndex(last.currentIndex);
     setPhase('recall');
-    setLastRated(null);
     setShowHint(false);
     setUndoStack((prev) => prev.slice(0, -1));
   }, [undoStack]);
@@ -314,24 +320,24 @@ export function StudySession({
     setEditingWord(false);
   };
 
-  // Keyboard shortcuts for desktop debugging / usage
+  // Keyboard shortcuts for desktop testing/usage
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (editingWord) return;
       if (phase === 'recall') {
-        if (e.key === '1') void handleRate('again');
-        else if (e.key === '2') void handleRate('hard');
-        else if (e.key === '3') void handleRate('good');
-      } else if (phase === 'reveal') {
         if (e.key === ' ' || e.key === 'Enter') {
           e.preventDefault();
-          handleNext();
+          handleReveal();
         }
+      } else if (phase === 'reveal') {
+        if (e.key === '1') void handleRateAndAdvance('again');
+        else if (e.key === '2') void handleRateAndAdvance('hard');
+        else if (e.key === '3') void handleRateAndAdvance('good');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editingWord, handleNext, handleRate, phase]);
+  }, [editingWord, handleRateAndAdvance, handleReveal, phase]);
 
   // Session Completed View
   if (isFinished) {
@@ -435,17 +441,15 @@ export function StudySession({
           >
             <RotateCcw className="h-4 w-4" />
           </button>
-          {phase === 'recall' && (
-            <button
-              type="button"
-              onClick={() => void handleRate('easy')}
-              title="太简单，直接斩掉"
-              className="flex items-center gap-0.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:border-emerald-300 hover:text-emerald-600 dark:border-slate-700 dark:bg-[#161B22] dark:text-slate-300"
-            >
-              <Zap className="h-3 w-3" />
-              <span>斩</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => void handleRateAndAdvance('easy')}
+            title="太简单，直接斩掉"
+            className="flex items-center gap-0.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:border-emerald-300 hover:text-emerald-600 dark:border-slate-700 dark:bg-[#161B22] dark:text-slate-300"
+          >
+            <Zap className="h-3 w-3" />
+            <span>斩</span>
+          </button>
         </div>
       </header>
 
@@ -523,7 +527,7 @@ export function StudySession({
         {/* Reveal Details Card */}
         {phase === 'reveal' && (
           <div className="flex flex-col gap-3.5">
-            {/* Definitions */}
+            {/* Chinese-Only Definitions */}
             <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-[#161B22]">
               <div className="mb-2 flex items-center justify-between">
                 <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
@@ -553,14 +557,9 @@ export function StudySession({
                         </span>
                       )}
                       <span className="font-medium text-slate-900 dark:text-slate-100">
-                        {t.c}
+                        {t.c || '暂无中文释义'}
                       </span>
                     </div>
-                    {t.e && (
-                      <p className="mt-0.5 pl-0.5 text-xs text-slate-500 dark:text-slate-400">
-                        {t.e}
-                      </p>
-                    )}
                   </li>
                 ))}
               </ul>
@@ -590,9 +589,11 @@ export function StudySession({
                       </div>
                       <button
                         type="button"
-                        onClick={() => speakSentence(sent.e, settings.accent)}
+                        onClick={() =>
+                          speakSentence(sent.e, settings.accent, settings.audioMode)
+                        }
                         aria-label="朗读例句"
-                        className="mt-0.5 shrink-0 rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-emerald-600 dark:hover:bg-slate-800"
+                        className="mt-0.5 shrink-0 rounded-full p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-emerald-600 active:scale-95 dark:hover:bg-slate-800"
                       >
                         <Volume2 className="h-4 w-4" />
                       </button>
@@ -666,63 +667,47 @@ export function StudySession({
       <footer className="fixed bottom-0 left-0 right-0 z-20 border-t border-slate-200/80 bg-[#F6F7F9]/95 px-4 pt-3 backdrop-blur-md dark:border-slate-800 dark:bg-[#0E1116]/95">
         <div className="mx-auto max-w-md safe-bottom">
           {phase === 'recall' ? (
+            <button
+              type="button"
+              onClick={handleReveal}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 py-4 text-base font-semibold text-white shadow-sm transition active:scale-[0.98] hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-700"
+            >
+              <Eye className="h-5 w-5" />
+              <span>查看释义</span>
+            </button>
+          ) : (
             <div className="grid grid-cols-3 gap-2.5">
               <button
                 type="button"
-                onClick={() => void handleRate('again')}
-                className="flex flex-col items-center justify-center rounded-2xl border border-red-200 bg-red-50/90 py-3.5 text-red-700 transition active:scale-[0.97] hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300"
+                onClick={() => void handleRateAndAdvance('again')}
+                className="flex flex-col items-center justify-center rounded-2xl border border-red-200 bg-red-50/90 py-3.5 text-red-700 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400 active:scale-[0.97] hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300"
               >
                 <span className="text-base font-bold">忘记</span>
-                <span className="mt-0.5 text-[11px] opacity-80">
-                  {intervals?.again ?? '本轮重学'}
-                </span>
+                <span className="mt-0.5 text-[11px] opacity-80">本轮重学</span>
               </button>
 
               <button
                 type="button"
-                onClick={() => void handleRate('hard')}
-                className="flex flex-col items-center justify-center rounded-2xl border border-amber-200 bg-amber-50/90 py-3.5 text-amber-700 transition active:scale-[0.97] hover:bg-amber-100 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300"
+                onClick={() => void handleRateAndAdvance('hard')}
+                className="flex flex-col items-center justify-center rounded-2xl border border-amber-200 bg-amber-50/90 py-3.5 text-amber-700 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 active:scale-[0.97] hover:bg-amber-100 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300"
               >
                 <span className="text-base font-bold">模糊</span>
                 <span className="mt-0.5 text-[11px] opacity-80">
-                  {intervals?.hard ?? '较短间隔'}
+                  {currentItem.pass === 0
+                    ? `本轮巩固 · ${intervals?.hard ?? ''}`
+                    : intervals?.hard ?? '较短间隔'}
                 </span>
               </button>
 
               <button
                 type="button"
-                onClick={() => void handleRate('good')}
-                className="flex flex-col items-center justify-center rounded-2xl border border-emerald-200 bg-emerald-50/90 py-3.5 text-emerald-700 transition active:scale-[0.97] hover:bg-emerald-100 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300"
+                onClick={() => void handleRateAndAdvance('good')}
+                className="flex flex-col items-center justify-center rounded-2xl border border-emerald-200 bg-emerald-50/90 py-3.5 text-emerald-700 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 active:scale-[0.97] hover:bg-emerald-100 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300"
               >
                 <span className="text-base font-bold">认识</span>
                 <span className="mt-0.5 text-[11px] opacity-80">
                   {intervals?.good ?? '科学拉长'}
                 </span>
-              </button>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2.5">
-              {lastRated === 'good' ? (
-                <button
-                  type="button"
-                  onClick={() => void handleOverrideToAgain()}
-                  className="shrink-0 rounded-2xl border border-red-200 bg-red-50 px-4 py-4 text-sm font-semibold text-red-600 transition active:scale-[0.97] dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300"
-                >
-                  记错了
-                </button>
-              ) : (
-                <div className="shrink-0 rounded-2xl bg-amber-50 px-3.5 py-4 text-xs font-medium text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
-                  稍后重现
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={handleNext}
-                className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-600 py-4 text-base font-semibold text-white shadow-sm transition active:scale-[0.98] hover:bg-emerald-700"
-              >
-                <span>下一个</span>
-                <ArrowRight className="h-5 w-5" />
               </button>
             </div>
           )}

@@ -1,4 +1,5 @@
 import type { CardRecord, RatingChoice } from '../types';
+import type { PendingRedrill } from './pendingSession';
 import { getEndOfTodayMs } from './stats';
 
 export interface QueueItem {
@@ -19,6 +20,7 @@ export interface BuildDailyQueueParams {
   now?: number;
   extraNewCount?: number;
   shuffleBuckets?: boolean;
+  pendingRedrills?: PendingRedrill[];
 }
 
 function shuffleArray<T>(arr: T[]): T[] {
@@ -53,9 +55,25 @@ export function buildDailyQueue(params: BuildDailyQueueParams): {
     now = Date.now(),
     extraNewCount = 0,
     shuffleBuckets = true,
+    pendingRedrills = [],
   } = params;
 
   const endOfToday = getEndOfTodayMs(now);
+
+  const pendingItems: QueueItem[] = [];
+  const pendingSet = new Set<string>();
+  for (const p of pendingRedrills) {
+    const w = p.word.trim().toLowerCase();
+    if (!w || pendingSet.has(w)) continue;
+    pendingSet.add(w);
+    pendingItems.push({
+      word: w,
+      isNew: p.isNew,
+      pass: 1,
+      requeueReason: p.requeueReason,
+      fsrsCommittedToday: true,
+    });
+  }
 
   // Deduplicate book words preserving order
   const uniqueBookWords: string[] = [];
@@ -72,6 +90,7 @@ export function buildDailyQueue(params: BuildDailyQueueParams): {
   const newCandidates: string[] = [];
 
   for (const word of uniqueBookWords) {
+    if (pendingSet.has(word)) continue;
     const card = cardsByWord.get(word);
     if (!card) {
       newCandidates.push(word);
@@ -107,8 +126,8 @@ export function buildDailyQueue(params: BuildDailyQueueParams): {
   const reviewList = shuffleBuckets ? lightBucketShuffle(selectedDue, 6) : selectedDue;
   const newList = shuffleBuckets ? lightBucketShuffle(selectedNew, 5) : selectedNew;
 
-  // Interleave 2 reviews : 1 new word
-  const queue: QueueItem[] = [];
+  // Interleave 2 reviews : 1 new word, preceded by any unfinished pending re-drills
+  const queue: QueueItem[] = [...pendingItems];
   let rIdx = 0;
   let nIdx = 0;
   while (rIdx < reviewList.length || nIdx < newList.length) {
@@ -122,7 +141,7 @@ export function buildDailyQueue(params: BuildDailyQueueParams): {
 
   return {
     queue,
-    dueTotal: dueCandidates.length,
+    dueTotal: dueCandidates.length + pendingItems.length,
     newTotal: newCandidates.length,
   };
 }

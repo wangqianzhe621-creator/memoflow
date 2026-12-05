@@ -21,6 +21,13 @@ const scheduler = fsrs(
   })
 );
 
+const previewScheduler = fsrs(
+  generatorParameters({
+    enable_fuzz: false,
+    enable_short_term: false,
+  })
+);
+
 const RATING_MAP: Record<RatingChoice, Grade> = {
   again: Rating.Again,
   hard: Rating.Hard,
@@ -143,7 +150,7 @@ export function previewNextIntervals(
 ): Record<RatingChoice, string> {
   const base = cardRecord ?? createInitialCardRecord(word, now);
   const hydrated = hydrateFsrsCard(base.fsrs);
-  const outcomes = scheduler.repeat(hydrated, now);
+  const outcomes = previewScheduler.repeat(hydrated, now);
 
   return {
     again: '本轮重学',

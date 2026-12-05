@@ -10,6 +10,7 @@ interface StudyHomeProps {
   reviewedToday: number;
   newToday: number;
   learnedInBooks: number;
+  hasPendingRedrills: boolean;
   streak: number;
   settings: UserSettings;
   onStartSession: (extraNewCount?: number) => void;
@@ -25,6 +26,7 @@ export function StudyHome({
   reviewedToday,
   newToday,
   learnedInBooks,
+  hasPendingRedrills,
   streak,
   settings,
   onStartSession,
@@ -70,7 +72,7 @@ export function StudyHome({
           <img
             src="/icon-192.png"
             alt="Gemi words"
-            className="h-9 w-9 rounded-xl border border-slate-200/70 object-cover shadow-xs dark:border-slate-700"
+            className="h-9 w-9 rounded-xl border border-slate-200/70 object-cover shadow-xs dark:border-slate-700 dark:brightness-95"
           />
           <div>
             <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
@@ -161,7 +163,7 @@ export function StudyHome({
               onClick={() => onStartSession(0)}
               className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 py-4 text-base font-semibold text-white shadow-sm shadow-emerald-600/20 transition active:scale-[0.98] hover:bg-emerald-700"
             >
-              <span>开始背单词</span>
+              <span>{hasPendingRedrills ? '继续巩固单词' : '开始背单词'}</span>
               <ArrowRight className="h-5 w-5" />
             </button>
           ) : (

@@ -8,6 +8,10 @@ import {
 } from './db/database';
 import { ensureBookInstalled, fetchCatalog } from './db/bookLoader';
 import { buildDailyQueue, type QueueItem } from './core/sessionQueue';
+import {
+  loadPendingRedrills,
+  type PendingRedrill,
+} from './core/pendingSession';
 import { computeStreak, getEndOfTodayMs, getLocalDayKey } from './core/stats';
 import { BottomNav, type NavTab } from './components/BottomNav';
 import { StudyHome } from './components/StudyHome';
@@ -27,6 +31,11 @@ export function App() {
   const [loadingBook, setLoadingBook] = useState(true);
   const [sessionQueue, setSessionQueue] = useState<QueueItem[] | null>(null);
   const [initError, setInitError] = useState<string | null>(null);
+
+  const todayKey = getLocalDayKey();
+  const [pendingRedrills, setPendingRedrills] = useState<PendingRedrill[]>(() =>
+    loadPendingRedrills(todayKey)
+  );
 
   const settingsRow = useLiveQuery(() => db.settings.get('user_settings'));
   const settings: UserSettings = useMemo(
@@ -131,28 +140,41 @@ export function App() {
     return map;
   }, [cards]);
 
-  const todayKey = getLocalDayKey();
+  const pendingWordSet = useMemo(
+    () => new Set(pendingRedrills.map((p) => p.word)),
+    [pendingRedrills]
+  );
+
   const { reviewedToday, newToday } = useMemo(() => {
     let rev = 0;
     let nw = 0;
     for (const log of logs) {
       if (log.dayKey === todayKey) {
+        if (pendingWordSet.has(log.word)) continue;
         if (log.isNew) nw += 1;
         else rev += 1;
       }
     }
     return { reviewedToday: rev, newToday: nw };
-  }, [logs, todayKey]);
+  }, [logs, pendingWordSet, todayKey]);
 
   const { dueCount, newAvailableCount, learnedInBooks } = useMemo(() => {
     if (mergedActiveWords.length === 0) {
-      return { dueCount: 0, newAvailableCount: 0, learnedInBooks: 0 };
+      return {
+        dueCount: pendingRedrills.length,
+        newAvailableCount: 0,
+        learnedInBooks: 0,
+      };
     }
     const endOfToday = getEndOfTodayMs();
-    let due = 0;
+    let due = pendingRedrills.length;
     let unlearned = 0;
     let learned = 0;
     for (const w of mergedActiveWords) {
+      if (pendingWordSet.has(w)) {
+        learned += 1;
+        continue;
+      }
       const card = cardsByWord.get(w);
       if (!card) {
         unlearned += 1;
@@ -164,12 +186,13 @@ export function App() {
       }
     }
     return { dueCount: due, newAvailableCount: unlearned, learnedInBooks: learned };
-  }, [mergedActiveWords, cardsByWord]);
+  }, [mergedActiveWords, cardsByWord, pendingRedrills.length, pendingWordSet]);
 
   const streak = useMemo(() => computeStreak(logs), [logs]);
 
   const handleStartSession = (extraNewCount = 0) => {
-    if (mergedActiveWords.length === 0) return;
+    if (mergedActiveWords.length === 0 && pendingRedrills.length === 0) return;
+    const latestPending = loadPendingRedrills(getLocalDayKey());
     const { queue } = buildDailyQueue({
       bookWords: mergedActiveWords,
       cardsByWord,
@@ -179,8 +202,14 @@ export function App() {
       dailyNewLimit: settings.dailyNewLimit,
       extraNewCount,
       shuffleBuckets: true,
+      pendingRedrills: latestPending,
     });
     setSessionQueue(queue);
+  };
+
+  const handleExitSession = () => {
+    setPendingRedrills(loadPendingRedrills(getLocalDayKey()));
+    setSessionQueue(null);
   };
 
   const handleToggleBook = async (bookId: string) => {
@@ -230,7 +259,7 @@ export function App() {
       <StudySession
         initialQueue={sessionQueue}
         settings={settings}
-        onExit={() => setSessionQueue(null)}
+        onExit={handleExitSession}
         onRequestMoreNew={(extra) => handleStartSession(extra)}
       />
     );
@@ -256,6 +285,7 @@ export function App() {
           reviewedToday={reviewedToday}
           newToday={newToday}
           learnedInBooks={learnedInBooks}
+          hasPendingRedrills={pendingRedrills.length > 0}
           streak={streak}
           settings={settings}
           onStartSession={handleStartSession}
@@ -269,6 +299,7 @@ export function App() {
           installedBooks={books}
           activeBookIds={settings.activeBookIds}
           cardsByWord={cardsByWord}
+          settings={settings}
           onToggleBook={handleToggleBook}
           onAddActiveBook={handleAddActiveBook}
           onRemoveBookFromActive={handleRemoveBookFromActive}

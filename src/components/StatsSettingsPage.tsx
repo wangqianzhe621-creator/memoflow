@@ -48,6 +48,26 @@ export function StatsSettingsPage({
     [forecast]
   );
 
+  const masteryBreakdown = useMemo(() => {
+    let mastered = 0;
+    let review = 0;
+    let learning = 0;
+    for (const c of cards) {
+      if (c.status === 'mastered') mastered += 1;
+      else if (c.status === 'review') review += 1;
+      else learning += 1;
+    }
+    const total = Math.max(1, cards.length);
+    return {
+      mastered,
+      review,
+      learning,
+      masteredPct: Math.round((mastered / total) * 100),
+      reviewPct: Math.round((review / total) * 100),
+      learningPct: Math.round((learning / total) * 100),
+    };
+  }, [cards]);
+
   const showToast = (msg: string) => {
     setStatusToast(msg);
     window.setTimeout(() => setStatusToast(null), 3500);
@@ -150,6 +170,52 @@ export function StatsSettingsPage({
         </div>
       </div>
 
+      {/* Mastery Breakdown */}
+      {cards.length > 0 && (
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-4 dark:border-slate-800 dark:bg-[#161B22]">
+          <div className="mb-2.5 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
+              词汇掌握分布
+            </h2>
+            <span className="text-xs text-slate-400">共 {cards.length} 词</span>
+          </div>
+          <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+            {masteryBreakdown.mastered > 0 && (
+              <div
+                className="bg-emerald-500"
+                style={{ width: `${masteryBreakdown.masteredPct}%` }}
+              />
+            )}
+            {masteryBreakdown.review > 0 && (
+              <div
+                className="bg-sky-500"
+                style={{ width: `${masteryBreakdown.reviewPct}%` }}
+              />
+            )}
+            {masteryBreakdown.learning > 0 && (
+              <div
+                className="bg-amber-400"
+                style={{ width: `${masteryBreakdown.learningPct}%` }}
+              />
+            )}
+          </div>
+          <div className="mt-2.5 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <span className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              已掌握 {masteryBreakdown.mastered}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-sky-500" />
+              复习巩固 {masteryBreakdown.review}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-amber-400" />
+              初学中 {masteryBreakdown.learning}
+            </span>
+          </div>
+        </section>
+      )}
+
       {/* 12-Week Study Heatmap */}
       <section className="rounded-2xl border border-slate-200/80 bg-white p-4 dark:border-slate-800 dark:bg-[#161B22]">
         <div className="mb-3 flex items-center justify-between">
@@ -176,10 +242,10 @@ export function StatsSettingsPage({
         </h2>
         <div className="flex h-28 items-end justify-between gap-2 pt-4">
           {forecast.map((day) => {
-            const heightPct = Math.max(
-              6,
-              Math.round((day.count / maxForecast) * 100)
-            );
+            const heightPct =
+              day.count === 0
+                ? 6
+                : Math.max(12, Math.round((day.count / maxForecast) * 100));
             return (
               <div
                 key={day.dayKey}
@@ -190,7 +256,11 @@ export function StatsSettingsPage({
                 </span>
                 <div className="flex h-16 w-full items-end justify-center">
                   <div
-                    className="w-5 rounded-t-md bg-emerald-500/85 dark:bg-emerald-400/80"
+                    className={`w-5 rounded-t-md ${
+                      day.count === 0
+                        ? 'bg-slate-200 dark:bg-slate-800'
+                        : 'bg-emerald-500/85 dark:bg-emerald-400/80'
+                    }`}
                     style={{ height: `${heightPct}%` }}
                   />
                 </div>

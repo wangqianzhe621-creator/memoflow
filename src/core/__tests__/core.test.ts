@@ -40,9 +40,11 @@ describe('fsrsEngine', () => {
   it('produces readable Chinese interval previews', () => {
     const now = new Date('2026-12-05T08:00:00.000Z');
     const previews = previewNextIntervals(undefined, 'resilient', now);
+    const previewsRepeat = previewNextIntervals(undefined, 'resilient', now);
     expect(previews.again).toBe('本轮重学');
     expect(previews.easy).toBe('已掌握');
     expect(previews.good).toMatch(/天后|周后|个月后|年后/);
+    expect(previewsRepeat).toEqual(previews);
   });
 });
 
@@ -218,5 +220,27 @@ describe('stats & wordlistParser', () => {
     });
     expect(newTotal).toBe(3);
     expect(queue.map((q) => q.word)).toEqual(['apple', 'book', 'cat']);
+  });
+
+  it('prepends pendingRedrills without duplicating words from bookWords', () => {
+    const { queue } = buildDailyQueue({
+      bookWords: ['apple', 'banana', 'cherry'],
+      cardsByWord: new Map(),
+      reviewedTodayCount: 0,
+      newLearnedTodayCount: 0,
+      dailyReviewLimit: 50,
+      dailyNewLimit: 10,
+      shuffleBuckets: false,
+      pendingRedrills: [
+        { word: 'banana', isNew: true, requeueReason: 'again' },
+      ],
+    });
+    expect(queue.map((q) => q.word)).toEqual(['banana', 'apple', 'cherry']);
+    expect(queue[0]).toMatchObject({
+      word: 'banana',
+      pass: 1,
+      requeueReason: 'again',
+      fsrsCommittedToday: true,
+    });
   });
 });
