@@ -1,12 +1,13 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   Moon,
   RotateCcw,
   Sun,
+  Trash2,
   Upload,
 } from 'lucide-react';
-import { db } from '../db/database';
+import { clearAudioCache, db, getAudioCacheStats } from '../db/database';
 import { exportBackup, validateAndImportBackup } from '../db/backup';
 import {
   buildForecastData,
@@ -38,6 +39,20 @@ export function StatsSettingsPage({
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [cacheStats, setCacheStats] = useState<{ count: number; totalBytes: number }>({
+    count: 0,
+    totalBytes: 0,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    void getAudioCacheStats().then((s) => {
+      if (!cancelled) setCacheStats(s);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const streak = useMemo(() => computeStreak(logs), [logs]);
   const accuracy = useMemo(() => computeAccuracyRate(logs), [logs]);
@@ -91,6 +106,12 @@ export function StatsSettingsPage({
     } catch (err) {
       showToast(err instanceof Error ? err.message : '导入失败');
     }
+  };
+
+  const handleClearAudioCache = async () => {
+    await clearAudioCache();
+    setCacheStats({ count: 0, totalBytes: 0 });
+    showToast('已清理离线音频缓存');
   };
 
   const handleResetAll = async () => {
@@ -394,9 +415,10 @@ export function StatsSettingsPage({
                 audioMode: e.target.value as UserSettings['audioMode'],
               })
             }
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900"
+            className="max-w-[185px] rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
           >
-            <option value="hybrid">在线真人音 + 离线兜底</option>
+            <option value="hybrid">在线高清优先（离线回退）</option>
+            <option value="online_only">仅在线/已缓存（禁用机械音）</option>
             <option value="tts">纯本地离线 TTS</option>
           </select>
         </div>
@@ -484,6 +506,27 @@ export function StatsSettingsPage({
               <span>完全覆盖</span>
             </label>
           </div>
+        </div>
+
+        <div className="flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
+          <div>
+            <div className="text-xs font-medium text-slate-700 dark:text-slate-200">
+              离线音频缓存
+            </div>
+            <div className="text-[11px] text-slate-400">
+              {cacheStats.count} 条 ·{' '}
+              {(cacheStats.totalBytes / (1024 * 1024)).toFixed(2)} MB
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={cacheStats.count === 0}
+            onClick={() => void handleClearAudioCache()}
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>清理缓存</span>
+          </button>
         </div>
 
         <div className="border-t border-slate-100 pt-3 dark:border-slate-800">

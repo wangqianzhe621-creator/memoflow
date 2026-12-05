@@ -17,6 +17,7 @@ import {
   getLocalDayKey,
 } from '../stats';
 import { parseWordlistText } from '../wordlistParser';
+import { base64ToAudioBlob } from '../audio';
 import { normalizeSettings } from '../../db/database';
 import type { CardRecord } from '../../types';
 
@@ -242,5 +243,13 @@ describe('stats & wordlistParser', () => {
       requeueReason: 'again',
       fsrsCommittedToday: true,
     });
+  });
+
+  it('decodes base64 audio payloads cleanly into audio/mpeg Blobs', async () => {
+    const sample = btoa('ID3-test-audio');
+    const blob = base64ToAudioBlob(sample);
+    expect(blob.type).toBe('audio/mpeg');
+    expect(blob.size).toBe(14);
+    expect(await blob.text()).toBe('ID3-test-audio');
   });
 });

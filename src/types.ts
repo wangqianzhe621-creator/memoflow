@@ -1,5 +1,5 @@
 export type AccentType = 'us' | 'uk';
-export type AudioMode = 'hybrid' | 'tts';
+export type AudioMode = 'hybrid' | 'online_only' | 'tts';
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type RatingChoice = 'again' | 'hard' | 'good' | 'easy';
 export type CardStatus = 'new' | 'learning' | 'review' | 'mastered';
@@ -41,6 +41,13 @@ export interface VocabEntry extends CompactVocabEntry {
   /** Lowercased normalized lookup key */
   key: string;
   isCustom?: boolean;
+}
+
+export interface AudioCacheRecord {
+  key: string;
+  blob: Blob;
+  size: number;
+  createdAt: number;
 }
 
 export interface BookCatalogItem {

@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type {
+  AudioCacheRecord,
   CardRecord,
   ReviewLogRecord,
   UserSettings,
@@ -60,6 +61,7 @@ export class MemoFlowDB extends Dexie {
   cards!: Table<CardRecord, string>;
   reviewLogs!: Table<ReviewLogRecord, number>;
   settings!: Table<SettingRow, string>;
+  audioCache!: Table<AudioCacheRecord, string>;
 
   constructor() {
     super('memoflow-db');
@@ -69,6 +71,14 @@ export class MemoFlowDB extends Dexie {
       cards: 'word, status, dueAt, updatedAt',
       reviewLogs: '++id, word, dayKey, reviewedAt',
       settings: 'key',
+    });
+    this.version(2).stores({
+      books: 'id, isCustom, createdAt',
+      vocab: 'key',
+      cards: 'word, status, dueAt, updatedAt',
+      reviewLogs: '++id, word, dayKey, reviewedAt',
+      settings: 'key',
+      audioCache: 'key, createdAt',
     });
   }
 }
@@ -89,4 +99,20 @@ export async function updateSettings(
   const next = normalizeSettings({ ...current, ...partial });
   await db.settings.put({ key: SETTINGS_KEY, value: next });
   return next;
+}
+
+export async function getAudioCacheStats(): Promise<{
+  count: number;
+  totalBytes: number;
+}> {
+  const rows = await db.audioCache.toArray();
+  let totalBytes = 0;
+  for (const r of rows) {
+    totalBytes += r.size || r.blob?.size || 0;
+  }
+  return { count: rows.length, totalBytes };
+}
+
+export async function clearAudioCache(): Promise<void> {
+  await db.audioCache.clear();
 }
