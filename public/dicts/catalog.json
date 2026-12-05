@@ -1,0 +1,44 @@
+[
+  {
+    "id": "cet4",
+    "title": "四级核心词汇",
+    "subtitle": "大学英语四级高频核心",
+    "count": 2607,
+    "file": "cet4.json"
+  },
+  {
+    "id": "cet6",
+    "title": "六级核心词汇",
+    "subtitle": "大学英语六级高频核心",
+    "count": 2345,
+    "file": "cet6.json"
+  },
+  {
+    "id": "kaoyan",
+    "title": "考研核心词汇",
+    "subtitle": "全国硕士研究生入学考试",
+    "count": 3728,
+    "file": "kaoyan.json"
+  },
+  {
+    "id": "ielts",
+    "title": "雅思核心词汇",
+    "subtitle": "IELTS 学术高频词汇",
+    "count": 3575,
+    "file": "ielts.json"
+  },
+  {
+    "id": "toefl",
+    "title": "托福核心词汇",
+    "subtitle": "TOEFL iBT 核心词汇",
+    "count": 4264,
+    "file": "toefl.json"
+  },
+  {
+    "id": "gre",
+    "title": "GRE 核心词汇",
+    "subtitle": "GRE 高阶学术词汇",
+    "count": 6515,
+    "file": "gre.json"
+  }
+]
