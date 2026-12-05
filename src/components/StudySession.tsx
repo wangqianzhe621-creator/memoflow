@@ -133,10 +133,8 @@ export function StudySession({
   const currentCard = currentItem ? cardsMap.get(currentItem.word) : undefined;
 
   const displayWord = currentVocab?.w ?? currentItem?.word ?? '';
-  const phonetic =
-    settings.accent === 'uk'
-      ? currentVocab?.uk || currentVocab?.us
-      : currentVocab?.us || currentVocab?.uk;
+  const ukPhonetic = currentVocab?.uk || currentVocab?.us;
+  const usPhonetic = currentVocab?.us || currentVocab?.uk;
 
   // Auto-play audio on recall card arrival
   useEffect(() => {
@@ -463,21 +461,43 @@ export function StudySession({
             {displayWord}
           </h1>
 
-          <button
-            type="button"
-            onClick={() =>
-              speakWord(displayWord, settings.accent, settings.audioMode)
-            }
-            className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-sm text-slate-600 shadow-xs ring-1 ring-slate-200/80 transition active:scale-95 dark:bg-[#161B22] dark:text-slate-300 dark:ring-slate-700"
-          >
-            <Volume2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-            <span>{settings.accent === 'uk' ? '英' : '美'}</span>
-            {phonetic && (
-              <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
-                /{phonetic}/
-              </span>
-            )}
-          </button>
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => speakWord(displayWord, 'uk', settings.audioMode)}
+              className={`inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-sm shadow-xs ring-1 transition active:scale-95 dark:bg-[#161B22] ${
+                settings.accent === 'uk'
+                  ? 'text-emerald-700 ring-emerald-400/80 dark:text-emerald-300 dark:ring-emerald-600/80'
+                  : 'text-slate-600 ring-slate-200/80 dark:text-slate-300 dark:ring-slate-700'
+              }`}
+            >
+              <Volume2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              <span className="font-medium">英</span>
+              {ukPhonetic && (
+                <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
+                  /{ukPhonetic}/
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => speakWord(displayWord, 'us', settings.audioMode)}
+              className={`inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-sm shadow-xs ring-1 transition active:scale-95 dark:bg-[#161B22] ${
+                settings.accent === 'us'
+                  ? 'text-emerald-700 ring-emerald-400/80 dark:text-emerald-300 dark:ring-emerald-600/80'
+                  : 'text-slate-600 ring-slate-200/80 dark:text-slate-300 dark:ring-slate-700'
+              }`}
+            >
+              <Volume2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              <span className="font-medium">美</span>
+              {usPhonetic && (
+                <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
+                  /{usPhonetic}/
+                </span>
+              )}
+            </button>
+          </div>
 
           {/* Recall Hint Toggle */}
           {phase === 'recall' && currentVocab?.s && currentVocab.s.length > 0 && (

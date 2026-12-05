@@ -256,14 +256,19 @@ export function StatsSettingsPage({
         </div>
 
         <div className="flex items-center justify-between">
-          <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
-            首选发音口音
-          </span>
+          <div>
+            <div className="text-sm font-medium text-slate-800 dark:text-slate-200">
+              自动朗读默认口音
+            </div>
+            <div className="text-xs text-slate-400">
+              刷词页同时支持点击切换英音 / 美音
+            </div>
+          </div>
           <div className="flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
             {(
               [
-                ['us', '美音 US'],
                 ['uk', '英音 UK'],
+                ['us', '美音 US'],
               ] as const
             ).map(([val, label]) => (
               <button

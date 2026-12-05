@@ -13,6 +13,20 @@ export function stopAudio(): void {
   }
 }
 
+function pickVoiceForAccent(accent: AccentType): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return null;
+  }
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices || voices.length === 0) return null;
+  const targetPrefix = accent === 'uk' ? 'en-gb' : 'en-us';
+  const normalizedMatch = voices.find((v) =>
+    v.lang.toLowerCase().replace('_', '-').startsWith(targetPrefix)
+  );
+  if (normalizedMatch) return normalizedMatch;
+  return voices.find((v) => v.lang.toLowerCase().startsWith('en')) ?? null;
+}
+
 export function speakViaTTS(text: string, accent: AccentType): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     return;
@@ -20,6 +34,10 @@ export function speakViaTTS(text: string, accent: AccentType): void {
   window.speechSynthesis.cancel();
   const utter = new SpeechSynthesisUtterance(text);
   utter.lang = accent === 'uk' ? 'en-GB' : 'en-US';
+  const voice = pickVoiceForAccent(accent);
+  if (voice) {
+    utter.voice = voice;
+  }
   utter.rate = 0.95;
   window.speechSynthesis.speak(utter);
 }

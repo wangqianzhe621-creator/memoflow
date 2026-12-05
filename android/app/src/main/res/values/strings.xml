@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">墨流背词</string>
-    <string name="title_activity_main">墨流背词</string>
+    <string name="app_name">Gemi words</string>
+    <string name="title_activity_main">Gemi words</string>
     <string name="package_name">com.memoflow.vocab</string>
     <string name="custom_url_scheme">com.memoflow.vocab</string>
 </resources>

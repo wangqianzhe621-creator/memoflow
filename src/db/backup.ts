@@ -1,4 +1,4 @@
-import { db, DEFAULT_SETTINGS, getSettings } from './database';
+import { db, getSettings, normalizeSettings } from './database';
 import { ensureBookInstalled } from './bookLoader';
 import { getLocalDayKey } from '../core/stats';
 import type { BackupPayload, CardRecord, VocabEntry, WordBook } from '../types';
@@ -34,7 +34,7 @@ export async function exportBackup(): Promise<void> {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `memoflow-backup-${getLocalDayKey()}.json`;
+  a.download = `gemi-words-backup-${getLocalDayKey()}.json`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -65,7 +65,7 @@ export function validateBackupPayload(raw: unknown): BackupPayload {
     version: 1,
     exportedAt:
       typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
-    settings: { ...DEFAULT_SETTINGS, ...rawSettings },
+    settings: normalizeSettings(rawSettings as Partial<BackupPayload['settings']>),
     customBooks: obj.customBooks as WordBook[],
     cards: obj.cards as CardRecord[],
     reviewLogs: obj.reviewLogs as BackupPayload['reviewLogs'],
@@ -152,11 +152,13 @@ export async function validateAndImportBackup(
     }
   );
 
-  // Ensure active book is installed if it's one of the built-in books
+  // Ensure all non-custom active books are installed
   try {
     const settings = await getSettings();
-    if (!settings.activeBookId.startsWith('custom_')) {
-      await ensureBookInstalled(settings.activeBookId);
+    for (const id of settings.activeBookIds) {
+      if (!id.startsWith('custom_')) {
+        await ensureBookInstalled(id);
+      }
     }
   } catch {
     // Offline or custom book missing — safe to ignore during restore

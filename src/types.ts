@@ -45,6 +45,7 @@ export interface VocabEntry extends CompactVocabEntry {
 
 export interface BookCatalogItem {
   id: string;
+  category?: 'basic' | 'exam';
   title: string;
   subtitle: string;
   count: number;
@@ -95,7 +96,8 @@ export interface ReviewLogRecord {
 }
 
 export interface UserSettings {
-  activeBookId: string;
+  activeBookIds: string[];
+  activeBookId?: string;
   dailyNewLimit: number;
   dailyReviewLimit: number;
   accent: AccentType;

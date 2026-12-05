@@ -26,9 +26,11 @@ import type {
 interface BooksPageProps {
   catalog: BookCatalogItem[];
   installedBooks: WordBook[];
-  activeBookId: string;
+  activeBookIds: string[];
   cardsByWord: Map<string, CardRecord>;
-  onSelectBook: (bookId: string) => Promise<void>;
+  onToggleBook: (bookId: string) => Promise<void>;
+  onAddActiveBook: (bookId: string) => Promise<void>;
+  onRemoveBookFromActive: (bookId: string) => Promise<void>;
 }
 
 type StatusFilter = 'all' | 'new' | 'learning' | 'mastered';
@@ -36,12 +38,15 @@ type StatusFilter = 'all' | 'new' | 'learning' | 'mastered';
 export function BooksPage({
   catalog,
   installedBooks,
-  activeBookId,
+  activeBookIds,
   cardsByWord,
-  onSelectBook,
+  onToggleBook,
+  onAddActiveBook,
+  onRemoveBookFromActive,
 }: BooksPageProps) {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
 
   // Import custom wordlist modal
   const [showImport, setShowImport] = useState(false);
@@ -53,6 +58,7 @@ export function BooksPage({
   );
 
   // Active book word search & filter
+  const [inspectScope, setInspectScope] = useState<string>('all_active');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [vocabPreviewMap, setVocabPreviewMap] = useState<Map<string, VocabEntry>>(
@@ -65,6 +71,16 @@ export function BooksPage({
     return m;
   }, [installedBooks]);
 
+  const activeSet = useMemo(() => new Set(activeBookIds), [activeBookIds]);
+
+  const activeBooks = useMemo(
+    () =>
+      activeBookIds
+        .map((id) => installedMap.get(id))
+        .filter((b): b is WordBook => Boolean(b)),
+    [activeBookIds, installedMap]
+  );
+
   const customBooks = useMemo(
     () =>
       installedBooks
@@ -73,10 +89,27 @@ export function BooksPage({
     [installedBooks]
   );
 
-  const activeBook = installedMap.get(activeBookId);
+  const basicCatalog = useMemo(
+    () => catalog.filter((c) => c.category === 'basic'),
+    [catalog]
+  );
+  const examCatalog = useMemo(
+    () => catalog.filter((c) => c.category !== 'basic'),
+    [catalog]
+  );
+
+  const showNotice = (msg: string) => {
+    setNoticeMsg(msg);
+    window.setTimeout(() => setNoticeMsg(null), 2800);
+  };
 
   const handleBookClick = async (bookId: string) => {
     setErrorMsg(null);
+    if (activeSet.has(bookId) && activeBookIds.length <= 1) {
+      showNotice('至少保留 1 本在学词书');
+      return;
+    }
+
     if (!installedMap.has(bookId)) {
       setDownloadingId(bookId);
       try {
@@ -88,13 +121,13 @@ export function BooksPage({
       }
       setDownloadingId(null);
     }
-    await onSelectBook(bookId);
+    await onToggleBook(bookId);
   };
 
   const handleDeleteCustomBook = async (book: WordBook) => {
     await db.books.delete(book.id);
-    if (activeBookId === book.id) {
-      await onSelectBook('cet4');
+    if (activeSet.has(book.id)) {
+      await onRemoveBookFromActive(book.id);
     }
   };
 
@@ -114,7 +147,7 @@ export function BooksPage({
     try {
       const res = await importCustomWordlist(importTitle, importText);
       setImportResult(res);
-      await onSelectBook(res.book.id);
+      await onAddActiveBook(res.book.id);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '导入失败');
     } finally {
@@ -122,13 +155,34 @@ export function BooksPage({
     }
   };
 
-  // Filtered words in active book (show up to 60 matches for snappy mobile scrolling)
+  const wordsToInspect = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+
+    const sourceBooks =
+      inspectScope === 'all_active'
+        ? activeBooks
+        : [installedMap.get(inspectScope)].filter((b): b is WordBook =>
+            Boolean(b)
+          );
+
+    for (const book of sourceBooks) {
+      for (const raw of book.words) {
+        const w = raw.trim().toLowerCase();
+        if (!w || seen.has(w)) continue;
+        seen.add(w);
+        out.push(w);
+      }
+    }
+    return out;
+  }, [activeBooks, inspectScope, installedMap]);
+
+  // Filtered words in selected scope (show up to 60 matches for snappy mobile scrolling)
   const filteredWords = useMemo(() => {
-    if (!activeBook) return [];
     const q = searchQuery.trim().toLowerCase();
     const out: { word: string; status: CardStatus }[] = [];
 
-    for (const w of activeBook.words) {
+    for (const w of wordsToInspect) {
       if (q && !w.includes(q)) continue;
       const card = cardsByWord.get(w);
       const status: CardStatus = card?.status ?? 'new';
@@ -148,7 +202,7 @@ export function BooksPage({
     }
 
     return out;
-  }, [activeBook, cardsByWord, searchQuery, statusFilter]);
+  }, [wordsToInspect, cardsByWord, searchQuery, statusFilter]);
 
   useEffect(() => {
     const missing = filteredWords
@@ -180,6 +234,88 @@ export function BooksPage({
     return n;
   };
 
+  const renderCatalogCard = (item: BookCatalogItem) => {
+    const installed = installedMap.get(item.id);
+    const isActive = activeSet.has(item.id);
+    const isDownloading = downloadingId === item.id;
+    const learned = installed ? countLearned(installed.words) : 0;
+    const total = installed ? installed.words.length : item.count;
+    const pct = total > 0 ? Math.round((learned / total) * 100) : 0;
+
+    return (
+      <button
+        key={item.id}
+        type="button"
+        disabled={isDownloading}
+        onClick={() => void handleBookClick(item.id)}
+        className={`flex flex-col rounded-2xl border p-4 text-left transition ${
+          isActive
+            ? 'border-emerald-500 bg-emerald-50/40 dark:border-emerald-500/70 dark:bg-emerald-950/20'
+            : 'border-slate-200/80 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-[#161B22]'
+        }`}
+      >
+        <div className="flex w-full items-center justify-between gap-2">
+          <div className="flex items-center gap-3">
+            <div
+              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition ${
+                isActive
+                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                  : 'border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-900'
+              }`}
+            >
+              {isActive && <Check className="h-3.5 w-3.5" strokeWidth={2.8} />}
+            </div>
+
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-slate-900 dark:text-slate-50">
+                  {item.title}
+                </span>
+                {isActive && (
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300">
+                    在学中
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                {item.subtitle} · {total} 词
+              </p>
+            </div>
+          </div>
+
+          <div className="shrink-0">
+            {isDownloading ? (
+              <Loader2 className="h-5 w-5 animate-spin text-emerald-600" />
+            ) : installed ? (
+              <span className="rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                已离线
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                <Download className="h-3.5 w-3.5" />
+                下载
+              </span>
+            )}
+          </div>
+        </div>
+
+        {installed && (
+          <div className="mt-3 flex items-center gap-2 pl-8">
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+              <div
+                className="h-full rounded-full bg-emerald-500"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            <span className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+              {learned}/{total}
+            </span>
+          </div>
+        )}
+      </button>
+    );
+  };
+
   return (
     <div className="mx-auto flex max-w-md flex-col gap-5 px-4 pt-5 pb-28 safe-top">
       <div className="flex items-center justify-between">
@@ -188,7 +324,7 @@ export function BooksPage({
             词库管理
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            离线内置词书 · 支持导入个人词单
+            可同时勾选多本词书一起背 · 重复词自动去重
           </p>
         </div>
 
@@ -200,12 +336,33 @@ export function BooksPage({
             setImportText('');
             setShowImport(true);
           }}
-          className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700"
         >
           <FolderPlus className="h-3.5 w-3.5" />
           <span>导入词单</span>
         </button>
       </div>
+
+      {/* Selected Summary Chips */}
+      <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-slate-200/80 bg-white px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-[#161B22]">
+        <span className="font-medium text-slate-500 dark:text-slate-400">
+          已选 {activeBooks.length} 本：
+        </span>
+        {activeBooks.map((b) => (
+          <span
+            key={b.id}
+            className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+          >
+            {b.title}
+          </span>
+        ))}
+      </div>
+
+      {noticeMsg && (
+        <div className="rounded-2xl bg-slate-900 px-4 py-2.5 text-xs font-medium text-white dark:bg-slate-100 dark:text-slate-900">
+          {noticeMsg}
+        </div>
+      )}
 
       {errorMsg && (
         <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300">
@@ -220,7 +377,7 @@ export function BooksPage({
             自定义词单
           </h2>
           {customBooks.map((book) => {
-            const isActive = book.id === activeBookId;
+            const isActive = activeSet.has(book.id);
             const learned = countLearned(book.words);
             return (
               <div
@@ -234,21 +391,32 @@ export function BooksPage({
                 <button
                   type="button"
                   onClick={() => void handleBookClick(book.id)}
-                  className="flex-1 text-left"
+                  className="flex flex-1 items-center gap-3 text-left"
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-slate-900 dark:text-slate-50">
-                      {book.title}
-                    </span>
-                    {isActive && (
-                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300">
-                        当前在学
-                      </span>
-                    )}
+                  <div
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition ${
+                      isActive
+                        ? 'border-emerald-600 bg-emerald-600 text-white'
+                        : 'border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-900'
+                    }`}
+                  >
+                    {isActive && <Check className="h-3.5 w-3.5" strokeWidth={2.8} />}
                   </div>
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                    已学 {learned} / {book.words.length} 词
-                  </p>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-slate-900 dark:text-slate-50">
+                        {book.title}
+                      </span>
+                      {isActive && (
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300">
+                          在学中
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      已学 {learned} / {book.words.length} 词
+                    </p>
+                  </div>
                 </button>
                 <button
                   type="button"
@@ -264,92 +432,46 @@ export function BooksPage({
         </section>
       )}
 
-      {/* Built-in Exam Books */}
+      {/* Basic Vocabulary Books */}
+      {basicCatalog.length > 0 && (
+        <section className="flex flex-col gap-2.5">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            基础词汇库
+          </h2>
+          <div className="grid grid-cols-1 gap-2.5">
+            {basicCatalog.map(renderCatalogCard)}
+          </div>
+        </section>
+      )}
+
+      {/* Exam Books */}
       <section className="flex flex-col gap-2.5">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-          内置开源考纲词书
+          考试进阶词库
         </h2>
         <div className="grid grid-cols-1 gap-2.5">
-          {catalog.map((item) => {
-            const installed = installedMap.get(item.id);
-            const isActive = item.id === activeBookId;
-            const isDownloading = downloadingId === item.id;
-            const learned = installed ? countLearned(installed.words) : 0;
-            const total = installed ? installed.words.length : item.count;
-            const pct = total > 0 ? Math.round((learned / total) * 100) : 0;
-
-            return (
-              <button
-                key={item.id}
-                type="button"
-                disabled={isDownloading}
-                onClick={() => void handleBookClick(item.id)}
-                className={`flex flex-col rounded-2xl border p-4 text-left transition ${
-                  isActive
-                    ? 'border-emerald-500 bg-emerald-50/40 dark:border-emerald-500/70 dark:bg-emerald-950/20'
-                    : 'border-slate-200/80 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-[#161B22]'
-                }`}
-              >
-                <div className="flex w-full items-center justify-between">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-slate-900 dark:text-slate-50">
-                        {item.title}
-                      </span>
-                      {isActive && (
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300">
-                          <Check className="h-3 w-3" />
-                          当前在学
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                      {item.subtitle} · {total} 词
-                    </p>
-                  </div>
-
-                  <div className="shrink-0">
-                    {isDownloading ? (
-                      <Loader2 className="h-5 w-5 animate-spin text-emerald-600" />
-                    ) : installed ? (
-                      <span className="rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                        已离线
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                        <Download className="h-3.5 w-3.5" />
-                        下载
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {installed && (
-                  <div className="mt-3 flex items-center gap-2">
-                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                      <div
-                        className="h-full rounded-full bg-emerald-500"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                    <span className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                      {learned}/{total}
-                    </span>
-                  </div>
-                )}
-              </button>
-            );
-          })}
+          {examCatalog.map(renderCatalogCard)}
         </div>
       </section>
 
-      {/* Active Book Word Browser */}
-      {activeBook && (
+      {/* Word Browser */}
+      {activeBooks.length > 0 && (
         <section className="flex flex-col gap-3 rounded-3xl border border-slate-200/80 bg-white p-4 dark:border-slate-800 dark:bg-[#161B22]">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-50">
-              「{activeBook.title}」词表检索
-            </h2>
+          <div className="flex items-center justify-between gap-2">
+            <select
+              value={inspectScope}
+              onChange={(e) => setInspectScope(e.target.value)}
+              className="max-w-[200px] truncate rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            >
+              <option value="all_active">
+                全部在学词书（{wordsToInspect.length} 词）
+              </option>
+              {installedBooks.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.title}（{b.words.length} 词）
+                </option>
+              ))}
+            </select>
             <span className="text-xs text-slate-400">显示前 60 条</span>
           </div>
 
@@ -461,7 +583,7 @@ export function BooksPage({
                   </div>
                   <p className="mt-1 text-xs">
                     共识别 {importResult.totalCount} 个单词，其中{' '}
-                    {importResult.matchedCount} 个已自动匹配离线完整释义与例句。
+                    {importResult.matchedCount} 个已自动匹配离线完整释义与例句，并已加入在学词书。
                   </p>
                   {importResult.unmatchedWords.length > 0 && (
                     <p className="mt-1 text-xs opacity-80">
@@ -519,7 +641,7 @@ export function BooksPage({
                   className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 py-3.5 text-sm font-semibold text-white transition disabled:opacity-50 hover:bg-emerald-700"
                 >
                   {importing && <Loader2 className="h-4 w-4 animate-spin" />}
-                  <span>{importing ? '正在匹配离线词典...' : '开始导入并设为当前词书'}</span>
+                  <span>{importing ? '正在匹配离线词典...' : '开始导入并加入在学'}</span>
                 </button>
               </div>
             )}

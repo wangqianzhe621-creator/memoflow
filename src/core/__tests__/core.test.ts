@@ -17,6 +17,7 @@ import {
   getLocalDayKey,
 } from '../stats';
 import { parseWordlistText } from '../wordlistParser';
+import { normalizeSettings } from '../../db/database';
 import type { CardRecord } from '../../types';
 
 describe('fsrsEngine', () => {
@@ -189,5 +190,33 @@ describe('stats & wordlistParser', () => {
       'ephemeral',
       'well-being',
     ]);
+  });
+
+  it('normalizes legacy single activeBookId into activeBookIds and deduplicates', () => {
+    const migrated = normalizeSettings({ activeBookId: 'gaozhong' });
+    expect(migrated.activeBookIds).toEqual(['gaozhong']);
+    expect(migrated.activeBookId).toBe('gaozhong');
+
+    const deduped = normalizeSettings({
+      activeBookIds: ['primary', 'cet4', 'primary', ''],
+    });
+    expect(deduped.activeBookIds).toEqual(['primary', 'cet4']);
+
+    const fallback = normalizeSettings({ activeBookIds: [], activeBookId: '' });
+    expect(fallback.activeBookIds).toEqual(['cet4']);
+  });
+
+  it('deduplicates overlapping words when building queue from multiple books', () => {
+    const { queue, newTotal } = buildDailyQueue({
+      bookWords: ['apple', 'book', 'apple', 'cat', 'book'],
+      cardsByWord: new Map(),
+      reviewedTodayCount: 0,
+      newLearnedTodayCount: 0,
+      dailyReviewLimit: 50,
+      dailyNewLimit: 10,
+      shuffleBuckets: false,
+    });
+    expect(newTotal).toBe(3);
+    expect(queue.map((q) => q.word)).toEqual(['apple', 'book', 'cat']);
   });
 });

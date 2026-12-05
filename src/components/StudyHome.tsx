@@ -2,13 +2,14 @@ import { ArrowRight, BookMarked, Flame, Plus, Sparkles } from 'lucide-react';
 import type { UserSettings, WordBook } from '../types';
 
 interface StudyHomeProps {
-  activeBook: WordBook | undefined;
+  activeBooks: WordBook[];
+  totalWordsInBooks: number;
   loadingBook: boolean;
   dueCount: number;
   newAvailableCount: number;
   reviewedToday: number;
   newToday: number;
-  learnedInBook: number;
+  learnedInBooks: number;
   streak: number;
   settings: UserSettings;
   onStartSession: (extraNewCount?: number) => void;
@@ -16,13 +17,14 @@ interface StudyHomeProps {
 }
 
 export function StudyHome({
-  activeBook,
+  activeBooks,
+  totalWordsInBooks,
   loadingBook,
   dueCount,
   newAvailableCount,
   reviewedToday,
   newToday,
-  learnedInBook,
+  learnedInBooks,
   streak,
   settings,
   onStartSession,
@@ -47,23 +49,37 @@ export function StudyHome({
         ? Math.min(100, Math.round((completedToday / Math.max(1, completedToday + totalPendingToday)) * 100))
         : 0;
 
-  const totalWordsInBook = activeBook?.words.length ?? 0;
   const bookProgressPct =
-    totalWordsInBook > 0
-      ? Math.min(100, Math.round((learnedInBook / totalWordsInBook) * 100))
+    totalWordsInBooks > 0
+      ? Math.min(100, Math.round((learnedInBooks / totalWordsInBooks) * 100))
       : 0;
+
+  const activeBookLabel = loadingBook
+    ? '加载词书中...'
+    : activeBooks.length === 0
+      ? '选择词书'
+      : activeBooks.length === 1
+        ? activeBooks[0].title
+        : `${activeBooks[0].title} 等 ${activeBooks.length} 本`;
 
   return (
     <div className="mx-auto flex max-w-md flex-col gap-5 px-4 pt-5 pb-28 safe-top">
-      {/* Header & Active Book Pill */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
-            墨流背词
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            FSRS 间隔重复 · 极简三档记忆
-          </p>
+      {/* Header & Active Books Pill */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <img
+            src="/icon-192.png"
+            alt="Gemi words"
+            className="h-9 w-9 rounded-xl border border-slate-200/70 object-cover shadow-xs dark:border-slate-700"
+          />
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+              Gemi words
+            </h1>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              FSRS 间隔重复 · 极简三档记忆
+            </p>
+          </div>
         </div>
 
         <button
@@ -71,10 +87,8 @@ export function StudyHome({
           onClick={onGoToBooks}
           className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:border-emerald-300 dark:border-slate-700 dark:bg-[#161B22] dark:text-slate-200"
         >
-          <BookMarked className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-          <span className="max-w-[120px] truncate">
-            {loadingBook ? '加载词书中...' : activeBook?.title ?? '选择词书'}
-          </span>
+          <BookMarked className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+          <span className="max-w-[130px] truncate">{activeBookLabel}</span>
         </button>
       </div>
 
@@ -191,12 +205,14 @@ export function StudyHome({
           onClick={onGoToBooks}
           className="rounded-2xl border border-slate-200/80 bg-white p-4 text-left transition hover:border-emerald-300 dark:border-slate-800 dark:bg-[#161B22]"
         >
-          <div className="text-xs text-slate-500 dark:text-slate-400">当前词书进度</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">
+            {activeBooks.length > 1 ? '在学词书总进度' : '当前词书进度'}
+          </div>
           <div className="mt-2 flex items-baseline justify-between">
             <span className="text-lg font-bold tabular-nums text-slate-900 dark:text-slate-50">
-              {learnedInBook}
+              {learnedInBooks}
               <span className="text-xs font-normal text-slate-400">
-                /{totalWordsInBook}
+                /{totalWordsInBooks}
               </span>
             </span>
             <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">

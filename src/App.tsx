@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, DEFAULT_SETTINGS, getSettings, updateSettings } from './db/database';
+import {
+  db,
+  getSettings,
+  normalizeSettings,
+  updateSettings,
+} from './db/database';
 import { ensureBookInstalled, fetchCatalog } from './db/bookLoader';
 import { buildDailyQueue, type QueueItem } from './core/sessionQueue';
 import { computeStreak, getEndOfTodayMs, getLocalDayKey } from './core/stats';
@@ -9,7 +14,12 @@ import { StudyHome } from './components/StudyHome';
 import { StudySession } from './components/StudySession';
 import { BooksPage } from './components/BooksPage';
 import { StatsSettingsPage } from './components/StatsSettingsPage';
-import type { BookCatalogItem, CardRecord, UserSettings } from './types';
+import type {
+  BookCatalogItem,
+  CardRecord,
+  UserSettings,
+  WordBook,
+} from './types';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
@@ -20,7 +30,7 @@ export function App() {
 
   const settingsRow = useLiveQuery(() => db.settings.get('user_settings'));
   const settings: UserSettings = useMemo(
-    () => ({ ...DEFAULT_SETTINGS, ...(settingsRow?.value ?? {}) }),
+    () => normalizeSettings(settingsRow?.value),
     [settingsRow]
   );
 
@@ -35,7 +45,7 @@ export function App() {
       root.classList.toggle('dark', dark);
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) {
-        meta.setAttribute('content', dark ? '#0E1116' : '#F6F7F9');
+        meta.setAttribute('content', dark ? '#0E1116' : '#F5F2E9');
       }
     };
 
@@ -54,7 +64,7 @@ export function App() {
     return () => mq.removeEventListener('change', handler);
   }, [settings.theme]);
 
-  // Initial bootstrap: load catalog and ensure active book is installed locally
+  // Initial bootstrap: load catalog and ensure all active books are installed locally
   useEffect(() => {
     let cancelled = false;
     async function bootstrap() {
@@ -66,7 +76,11 @@ export function App() {
         ]);
         if (cancelled) return;
         setCatalog(cat);
-        await ensureBookInstalled(curSettings.activeBookId);
+        for (const bookId of curSettings.activeBookIds) {
+          if (!bookId.startsWith('custom_')) {
+            await ensureBookInstalled(bookId);
+          }
+        }
       } catch (err) {
         if (!cancelled) {
           setInitError(err instanceof Error ? err.message : '初始化词库失败');
@@ -83,10 +97,33 @@ export function App() {
     };
   }, []);
 
-  const activeBook = useMemo(
-    () => books.find((b) => b.id === settings.activeBookId),
-    [books, settings.activeBookId]
+  const booksById = useMemo(() => {
+    const m = new Map<string, WordBook>();
+    books.forEach((b) => m.set(b.id, b));
+    return m;
+  }, [books]);
+
+  const activeBooks = useMemo(
+    () =>
+      settings.activeBookIds
+        .map((id) => booksById.get(id))
+        .filter((b): b is WordBook => Boolean(b)),
+    [booksById, settings.activeBookIds]
   );
+
+  const mergedActiveWords = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const book of activeBooks) {
+      for (const raw of book.words) {
+        const w = raw.trim().toLowerCase();
+        if (!w || seen.has(w)) continue;
+        seen.add(w);
+        out.push(w);
+      }
+    }
+    return out;
+  }, [activeBooks]);
 
   const cardsByWord = useMemo(() => {
     const map = new Map<string, CardRecord>();
@@ -107,19 +144,15 @@ export function App() {
     return { reviewedToday: rev, newToday: nw };
   }, [logs, todayKey]);
 
-  const { dueCount, newAvailableCount, learnedInBook } = useMemo(() => {
-    if (!activeBook) {
-      return { dueCount: 0, newAvailableCount: 0, learnedInBook: 0 };
+  const { dueCount, newAvailableCount, learnedInBooks } = useMemo(() => {
+    if (mergedActiveWords.length === 0) {
+      return { dueCount: 0, newAvailableCount: 0, learnedInBooks: 0 };
     }
     const endOfToday = getEndOfTodayMs();
     let due = 0;
     let unlearned = 0;
     let learned = 0;
-    const seen = new Set<string>();
-    for (const raw of activeBook.words) {
-      const w = raw.trim().toLowerCase();
-      if (!w || seen.has(w)) continue;
-      seen.add(w);
+    for (const w of mergedActiveWords) {
       const card = cardsByWord.get(w);
       if (!card) {
         unlearned += 1;
@@ -130,15 +163,15 @@ export function App() {
         }
       }
     }
-    return { dueCount: due, newAvailableCount: unlearned, learnedInBook: learned };
-  }, [activeBook, cardsByWord]);
+    return { dueCount: due, newAvailableCount: unlearned, learnedInBooks: learned };
+  }, [mergedActiveWords, cardsByWord]);
 
   const streak = useMemo(() => computeStreak(logs), [logs]);
 
   const handleStartSession = (extraNewCount = 0) => {
-    if (!activeBook) return;
+    if (mergedActiveWords.length === 0) return;
     const { queue } = buildDailyQueue({
-      bookWords: activeBook.words,
+      bookWords: mergedActiveWords,
       cardsByWord,
       reviewedTodayCount: reviewedToday,
       newLearnedTodayCount: newToday,
@@ -150,13 +183,41 @@ export function App() {
     setSessionQueue(queue);
   };
 
-  const handleSelectBook = async (bookId: string) => {
+  const handleToggleBook = async (bookId: string) => {
+    const exists = settings.activeBookIds.includes(bookId);
+    if (exists) {
+      if (settings.activeBookIds.length <= 1) return;
+      await updateSettings({
+        activeBookIds: settings.activeBookIds.filter((id) => id !== bookId),
+      });
+      return;
+    }
+
     setLoadingBook(true);
     try {
       await ensureBookInstalled(bookId);
-      await updateSettings({ activeBookId: bookId });
+      await updateSettings({
+        activeBookIds: [...settings.activeBookIds, bookId],
+      });
     } finally {
       setLoadingBook(false);
+    }
+  };
+
+  const handleAddActiveBook = async (bookId: string) => {
+    if (settings.activeBookIds.includes(bookId)) return;
+    await updateSettings({
+      activeBookIds: [...settings.activeBookIds, bookId],
+    });
+  };
+
+  const handleRemoveBookFromActive = async (bookId: string) => {
+    const remaining = settings.activeBookIds.filter((id) => id !== bookId);
+    if (remaining.length === 0) {
+      await ensureBookInstalled('cet4');
+      await updateSettings({ activeBookIds: ['cet4'] });
+    } else {
+      await updateSettings({ activeBookIds: remaining });
     }
   };
 
@@ -187,13 +248,14 @@ export function App() {
 
       {activeTab === 'home' && (
         <StudyHome
-          activeBook={activeBook}
+          activeBooks={activeBooks}
+          totalWordsInBooks={mergedActiveWords.length}
           loadingBook={loadingBook}
           dueCount={dueCount}
           newAvailableCount={newAvailableCount}
           reviewedToday={reviewedToday}
           newToday={newToday}
-          learnedInBook={learnedInBook}
+          learnedInBooks={learnedInBooks}
           streak={streak}
           settings={settings}
           onStartSession={handleStartSession}
@@ -205,9 +267,11 @@ export function App() {
         <BooksPage
           catalog={catalog}
           installedBooks={books}
-          activeBookId={settings.activeBookId}
+          activeBookIds={settings.activeBookIds}
           cardsByWord={cardsByWord}
-          onSelectBook={handleSelectBook}
+          onToggleBook={handleToggleBook}
+          onAddActiveBook={handleAddActiveBook}
+          onRemoveBookFromActive={handleRemoveBookFromActive}
         />
       )}
 

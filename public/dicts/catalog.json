@@ -1,6 +1,31 @@
 [
   {
+    "id": "primary",
+    "category": "basic",
+    "title": "小学基础词汇",
+    "subtitle": "人教版 3-6 年级日常启蒙",
+    "count": 819,
+    "file": "primary.json"
+  },
+  {
+    "id": "chuzhong",
+    "category": "basic",
+    "title": "初中核心词汇",
+    "subtitle": "中考大纲核心词汇",
+    "count": 1803,
+    "file": "chuzhong.json"
+  },
+  {
+    "id": "gaozhong",
+    "category": "basic",
+    "title": "高中核心词汇",
+    "subtitle": "高考 3500 核心词汇",
+    "count": 3665,
+    "file": "gaozhong.json"
+  },
+  {
     "id": "cet4",
+    "category": "exam",
     "title": "四级核心词汇",
     "subtitle": "大学英语四级高频核心",
     "count": 2607,
@@ -8,6 +33,7 @@
   },
   {
     "id": "cet6",
+    "category": "exam",
     "title": "六级核心词汇",
     "subtitle": "大学英语六级高频核心",
     "count": 2345,
@@ -15,6 +41,7 @@
   },
   {
     "id": "kaoyan",
+    "category": "exam",
     "title": "考研核心词汇",
     "subtitle": "全国硕士研究生入学考试",
     "count": 3728,
@@ -22,6 +49,7 @@
   },
   {
     "id": "ielts",
+    "category": "exam",
     "title": "雅思核心词汇",
     "subtitle": "IELTS 学术高频词汇",
     "count": 3575,
@@ -29,6 +57,7 @@
   },
   {
     "id": "toefl",
+    "category": "exam",
     "title": "托福核心词汇",
     "subtitle": "TOEFL iBT 核心词汇",
     "count": 4264,
@@ -36,6 +65,7 @@
   },
   {
     "id": "gre",
+    "category": "exam",
     "title": "GRE 核心词汇",
     "subtitle": "GRE 高阶学术词汇",
     "count": 6515,

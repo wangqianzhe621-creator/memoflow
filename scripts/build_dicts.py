@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Fetch open-source exam wordbooks from kajweb/dict and normalize them into
-compact offline JSON files under public/dicts/.
+Fetch open-source basic & exam wordbooks from kajweb/dict and normalize them
+into compact offline JSON files under public/dicts/.
 
 Generates:
   - public/dicts/catalog.json
@@ -21,42 +21,80 @@ from typing import Any
 ROOT_DIR = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT_DIR / "public" / "dicts"
 
-BOOKS = [
+BASE_URL = "https://raw.githubusercontent.com/kajweb/dict/master/book/"
+
+BOOKS: list[dict[str, Any]] = [
+    {
+        "id": "primary",
+        "category": "basic",
+        "title": "小学基础词汇",
+        "subtitle": "人教版 3-6 年级日常启蒙",
+        "urls": [
+            f"{BASE_URL}1521164661774_PEPXiaoXue3_1.zip",
+            f"{BASE_URL}1521164656604_PEPXiaoXue3_2.zip",
+            f"{BASE_URL}1521164677447_PEPXiaoXue4_1.zip",
+            f"{BASE_URL}1521164663086_PEPXiaoXue4_2.zip",
+            f"{BASE_URL}1530101080610_PEPXiaoXue5_1.zip",
+            f"{BASE_URL}1530101073491_PEPXiaoXue5_2.zip",
+            f"{BASE_URL}1530101075331_PEPXiaoXue6_1.zip",
+            f"{BASE_URL}1521164632445_PEPXiaoXue6_2.zip",
+        ],
+    },
+    {
+        "id": "chuzhong",
+        "category": "basic",
+        "title": "初中核心词汇",
+        "subtitle": "中考大纲核心词汇",
+        "url": f"{BASE_URL}1521164652700_ChuZhong_3.zip",
+    },
+    {
+        "id": "gaozhong",
+        "category": "basic",
+        "title": "高中核心词汇",
+        "subtitle": "高考 3500 核心词汇",
+        "url": f"{BASE_URL}1521164675301_GaoZhong_2.zip",
+    },
     {
         "id": "cet4",
+        "category": "exam",
         "title": "四级核心词汇",
         "subtitle": "大学英语四级高频核心",
-        "url": "https://raw.githubusercontent.com/kajweb/dict/master/book/1521164643060_CET4_3.zip",
+        "url": f"{BASE_URL}1521164643060_CET4_3.zip",
     },
     {
         "id": "cet6",
+        "category": "exam",
         "title": "六级核心词汇",
         "subtitle": "大学英语六级高频核心",
-        "url": "https://raw.githubusercontent.com/kajweb/dict/master/book/1521164633851_CET6_3.zip",
+        "url": f"{BASE_URL}1521164633851_CET6_3.zip",
     },
     {
         "id": "kaoyan",
+        "category": "exam",
         "title": "考研核心词汇",
         "subtitle": "全国硕士研究生入学考试",
-        "url": "https://raw.githubusercontent.com/kajweb/dict/master/book/1521164658897_KaoYan_3.zip",
+        "url": f"{BASE_URL}1521164658897_KaoYan_3.zip",
     },
     {
         "id": "ielts",
+        "category": "exam",
         "title": "雅思核心词汇",
         "subtitle": "IELTS 学术高频词汇",
-        "url": "https://raw.githubusercontent.com/kajweb/dict/master/book/1521164666922_IELTS_3.zip",
+        "url": f"{BASE_URL}1521164666922_IELTS_3.zip",
     },
     {
         "id": "toefl",
+        "category": "exam",
         "title": "托福核心词汇",
         "subtitle": "TOEFL iBT 核心词汇",
-        "url": "https://raw.githubusercontent.com/kajweb/dict/master/book/1521164667985_TOEFL_3.zip",
+        "url": f"{BASE_URL}1521164667985_TOEFL_3.zip",
     },
     {
         "id": "gre",
+        "category": "exam",
         "title": "GRE 核心词汇",
         "subtitle": "GRE 高阶学术词汇",
-        "url": "https://raw.githubusercontent.com/kajweb/dict/master/book/1521164677706_GRE_3.zip",
+        "url": f"{BASE_URL}1521164677706_GRE_3.zip",
     },
 ]
 
@@ -166,31 +204,36 @@ def entry_richness(entry: dict[str, Any]) -> int:
     )
 
 
-def download_and_parse_book(url: str) -> list[dict[str, Any]]:
-    req = urllib.request.Request(url, headers={"User-Agent": "MemoFlow-Builder/1.0"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        data = resp.read()
+def download_and_parse_urls(urls: list[str]) -> list[dict[str, Any]]:
+    entries_by_key: dict[str, dict[str, Any]] = {}
+    ordered_keys: list[str] = []
 
-    with zipfile.ZipFile(io.BytesIO(data)) as zf:
-        json_names = [n for n in zf.namelist() if n.endswith(".json")]
-        target_name = json_names[0] if json_names else zf.namelist()[0]
-        raw_text = zf.read(target_name).decode("utf-8")
+    for url in urls:
+        req = urllib.request.Request(url, headers={"User-Agent": "GemiWords-Builder/1.0"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = resp.read()
 
-    entries: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for line in raw_text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        entry = normalize_entry(line)
-        if not entry:
-            continue
-        key = entry["w"].lower()
-        if key in seen:
-            continue
-        seen.add(key)
-        entries.append(entry)
-    return entries
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            json_names = [n for n in zf.namelist() if n.endswith(".json")]
+            target_name = json_names[0] if json_names else zf.namelist()[0]
+            raw_text = zf.read(target_name).decode("utf-8")
+
+        for line in raw_text.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            entry = normalize_entry(line)
+            if not entry:
+                continue
+            key = entry["w"].lower()
+            existing = entries_by_key.get(key)
+            if existing is None:
+                entries_by_key[key] = entry
+                ordered_keys.append(key)
+            elif entry_richness(entry) > entry_richness(existing):
+                entries_by_key[key] = entry
+
+    return [entries_by_key[k] for k in ordered_keys]
 
 
 def main() -> None:
@@ -199,8 +242,9 @@ def main() -> None:
     lookup: dict[str, dict[str, Any]] = {}
 
     for book in BOOKS:
-        print(f"Downloading {book['id']} from {book['url']} ...")
-        entries = download_and_parse_book(book["url"])
+        urls = book.get("urls") or [book["url"]]
+        print(f"Downloading {book['id']} ({len(urls)} archive(s)) ...")
+        entries = download_and_parse_urls(urls)
         file_name = f"{book['id']}.json"
         out_path = OUT_DIR / file_name
         out_path.write_text(
@@ -213,6 +257,7 @@ def main() -> None:
         catalog.append(
             {
                 "id": book["id"],
+                "category": book["category"],
                 "title": book["title"],
                 "subtitle": book["subtitle"],
                 "count": len(entries),

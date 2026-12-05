@@ -8,6 +8,7 @@ import type {
 } from '../types';
 
 export const DEFAULT_SETTINGS: UserSettings = {
+  activeBookIds: ['cet4'],
   activeBookId: 'cet4',
   dailyNewLimit: 20,
   dailyReviewLimit: 100,
@@ -16,6 +17,37 @@ export const DEFAULT_SETTINGS: UserSettings = {
   audioMode: 'hybrid',
   theme: 'light',
 };
+
+export function normalizeSettings(
+  raw?: Partial<UserSettings> | null
+): UserSettings {
+  const merged = { ...DEFAULT_SETTINGS, ...(raw ?? {}) };
+  const rawList = Array.isArray(raw?.activeBookIds) ? raw.activeBookIds : [];
+  const legacySingle =
+    typeof raw?.activeBookId === 'string' && raw.activeBookId.trim()
+      ? [raw.activeBookId.trim()]
+      : [];
+
+  const sourceList = rawList.length > 0 ? rawList : legacySingle;
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (const id of sourceList) {
+    if (typeof id !== 'string') continue;
+    const clean = id.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    deduped.push(clean);
+  }
+
+  const activeBookIds =
+    deduped.length > 0 ? deduped : [...DEFAULT_SETTINGS.activeBookIds];
+
+  return {
+    ...merged,
+    activeBookIds,
+    activeBookId: activeBookIds[0],
+  };
+}
 
 interface SettingRow {
   key: string;
@@ -47,17 +79,14 @@ const SETTINGS_KEY = 'user_settings';
 
 export async function getSettings(): Promise<UserSettings> {
   const row = await db.settings.get(SETTINGS_KEY);
-  if (!row) {
-    return { ...DEFAULT_SETTINGS };
-  }
-  return { ...DEFAULT_SETTINGS, ...row.value };
+  return normalizeSettings(row?.value);
 }
 
 export async function updateSettings(
   partial: Partial<UserSettings>
 ): Promise<UserSettings> {
   const current = await getSettings();
-  const next: UserSettings = { ...current, ...partial };
+  const next = normalizeSettings({ ...current, ...partial });
   await db.settings.put({ key: SETTINGS_KEY, value: next });
   return next;
 }
