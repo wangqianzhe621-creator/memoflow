@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { Capacitor } from '@capacitor/core';
+import { StatusBar, Style } from '@capacitor/status-bar';
 import {
   db,
   getSettings,
@@ -47,14 +49,22 @@ export function App() {
   const cards = useLiveQuery(() => db.cards.toArray(), [], []);
   const logs = useLiveQuery(() => db.reviewLogs.toArray(), [], []);
 
-  // Apply theme class to <html>
+  // Apply theme class to <html> and sync native status bar icons
   useEffect(() => {
     const root = document.documentElement;
     const apply = (dark: boolean) => {
       root.classList.toggle('dark', dark);
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) {
-        meta.setAttribute('content', dark ? '#0E1116' : '#F5F2E9');
+        meta.setAttribute('content', dark ? '#0E1116' : '#F6F7F9');
+      }
+      if (Capacitor.isNativePlatform()) {
+        void StatusBar.setStyle({
+          style: dark ? Style.Dark : Style.Light,
+        }).catch(() => {});
+        void StatusBar.setBackgroundColor({
+          color: dark ? '#0E1116' : '#F6F7F9',
+        }).catch(() => {});
       }
     };
 
